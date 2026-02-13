@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitor de Campo Keshe</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Courier New', monospace; color: #00FFFF; }
+        #canvas { display: block; }
+        #info { 
+            position: absolute; top: 10px; width: 100%; text-align: center; 
+            background: rgba(0,0,0,0.5); padding: 10px; pointer-events: none;
+        }
+        .controles { position: absolute; bottom: 20px; width: 100%; text-align: center; }
+        button { 
+            padding: 15px 30px; background: #008080; color: white; border: 2px solid #00FFFF;
+            border-radius: 30px; cursor: pointer; font-weight: bold; box-shadow: 0 0 15px #008080;
+        }
+        #puntos-label { color: #FFD700; font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+    <div id="info">
+        <h3>RESONANCIA MAGRAV - GANS - CUARZO</h3>
+        <div id="puntos-label">CAMPOS DETECTADOS: <span id="pts">0</span></div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <div class="controles">
+        <button id="btn-start" onclick="iniciarLaboratorio()">INICIAR CAPTURA PLASMÁTICA</button>
+        <button id="btn-csv" onclick="descargarLectura()" style="display:none; background:#DAA520; color:black;">BAJAR DATOS DE CAMPO</button>
+    </div>
+
+    <script>
+        let aCtx, analista, dataArray, memoria = [];
+        let activo = false, tInicio = 0;
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+        window.onresize = resize; resize();
+
+        async function iniciarLaboratorio() {
+            if (!aCtx) aCtx = new (window.AudioContext || window.webkitAudioContext)();
+            document.getElementById('btn-start').style.display = 'none';
+            tInicio = Date.now();
+            activo = true;
+
+            try {
+                // Captura de audio de alta sensibilidad para las bobinas
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } 
+                });
+                const fuente = aCtx.createMediaStreamSource(stream);
+                
+                analista = aCtx.createAnalyser();
+                analista.fftSize = 512;
+                dataArray = new Uint8Array(analista.frequencyBinCount);
+
+                // Ganancia extrema para detectar el "susurro" de los GANS
+                const ganancia = aCtx.createGain();
+                ganancia.gain.value = 15.0; 
+
+                fuente.connect(ganancia);
+                ganancia.connect(analista);
+                ganancia.connect(aCtx.destination);
+
+                // Escucha de sensores (Acelerómetro para la vibración del cuarzo)
+                window.addEventListener('devicemotion', (e) => {
+                    if(!activo) return;
+                    let z = Math.abs(e.acceleration.z || 0);
+                    if (z > 0.05) {
+                        memoria.push({ t: (Date.now()-tInicio)/1000, val: z.toFixed(4) });
+                        document.getElementById('pts').innerText = memoria.length;
+                    }
+                });
+
+                document.getElementById('btn-csv').style.display = 'inline-block';
+                dibujar();
+            } catch (e) { alert("Auriculares necesarios para evitar acople."); }
+        }
+
+        function dibujar() {
+            if (!activo) return;
+            requestAnimationFrame(dibujar);
+            analista.getByteFrequencyData(dataArray);
+
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+
+            for (let i = 0; i < dataArray.length; i++) {
+                const v = dataArray[i];
+                const r = v * 1.5;
+                const ang = (i * Math.PI * 2) / dataArray.length;
+                
+                // Representación de los campos Keshe (Azules, Dorados, Violetas)
+                let hue;
+                if (i < 10) hue = 50; // Oro (Bajas frecuencias/Corazón)
+                else if (i < 50) hue = 180; // Turquesa (Bobinas)
+                else hue = 280; // Violeta (GANS/Plasma)
+
+                ctx.beginPath();
+                ctx.strokeStyle = `hsla(${hue}, 100%, 50%, ${v/255})`;
+                ctx.lineWidth = 3;
+                ctx.arc(cx, cy, r, ang, ang + 0.1);
+                ctx.stroke();
+
+                // Efecto de expansión de campo
+                if (v > 200) {
+                    ctx.beginPath();
+                    ctx.arc(cx + Math.cos(ang)*r, cy + Math.sin(ang)*r, 5, 0, Math.PI*2);
+                    ctx.fillStyle = "#fff";
+                    ctx.fill();
+                }
+            }
+        }
+
+        function descargarLectura() {
+            activo = false;
+            let csv = "Segundos,Intensidad_Campo\n";
+            memoria.forEach(d => csv += `${d.t},${d.val}\n`);
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = "registro_keshe_gans.csv";
+            a.click();
+        }
+    </script>
+</body>
+</html>
